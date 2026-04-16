@@ -25,12 +25,37 @@ function IdeView() {
     (localStorage.getItem('cappier_theme') as 'vs-dark' | 'light') || 'vs-dark'
   );
   const [isRunning, setIsRunning] = useState(false);
+  const [isServerAvailable, setIsServerAvailable] = useState<boolean | null>(null);
   const [output, setOutput] = useState<{
     stdout: string;
     stderr: string;
     compilationError: string;
     time?: number;
   }>({ stdout: '', stderr: '', compilationError: '' });
+
+  // Get API Base URL with robust environment support
+  const API_BASE = import.meta.env.VITE_API_URL || '';
+  
+  // Health Check logic
+  const checkHealth = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/run`, { method: 'GET' });
+      if (response.ok) {
+        setIsServerAvailable(true);
+      } else {
+        setIsServerAvailable(false);
+      }
+    } catch (e) {
+      setIsServerAvailable(false);
+    }
+  }, [API_BASE]);
+
+  useEffect(() => {
+    checkHealth();
+    // Re-check every 30 seconds
+    const interval = setInterval(checkHealth, 30000);
+    return () => clearInterval(interval);
+  }, [checkHealth]);
 
   useEffect(() => {
     localStorage.setItem('cappier_code', code);
@@ -45,24 +70,38 @@ function IdeView() {
     setIsRunning(true);
     
     try {
-      const response = await fetch('/api/run', {
+      const response = await fetch(`${API_BASE}/api/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code, stdin }),
       });
       
+      if (!response.ok) {
+        let errorMsg = `Server error (${response.status})`;
+        try {
+          const errData = await response.json();
+          errorMsg = errData.details || errData.error || errorMsg;
+        } catch (e) {
+          // Fallback to basic status text
+          errorMsg = response.statusText ? `${errorMsg}: ${response.statusText}` : errorMsg;
+        }
+        throw new Error(errorMsg);
+      }
+
       const result = await response.json();
       setOutput(result);
-    } catch (error) {
+      setIsServerAvailable(true); // Confirmation of health
+    } catch (error: any) {
       setOutput({
         stdout: '',
-        stderr: 'Failed to connect to backend server. Make sure the backend is running.',
+        stderr: `Runtime Error: ${error.message || 'Failed to connect to backend server'}.`,
         compilationError: ''
       });
+      setIsServerAvailable(false);
     } finally {
       setIsRunning(false);
     }
-  }, [code, stdin, isRunning]);
+  }, [code, stdin, isRunning, API_BASE]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -191,8 +230,16 @@ function IdeView() {
         <div className="flex items-center gap-4">
           {output.time && <span>Time: {output.time}ms</span>}
           <div className="flex items-center gap-1">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>Server Ready</span>
+            <div className={`w-1.5 h-1.5 rounded-full ${
+              isServerAvailable === null ? 'bg-amber-400 animate-pulse' : 
+              isServerAvailable ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 
+              'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]'
+            }`} />
+            <span>
+              {isServerAvailable === null ? 'Checking Server...' : 
+               isServerAvailable ? 'Server Ready' : 
+               'Server Offline'}
+            </span>
           </div>
         </div>
       </footer>

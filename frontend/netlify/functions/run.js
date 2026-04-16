@@ -1,10 +1,33 @@
 const PISTON_URL = 'https://emkc.org/api/v2/piston/execute';
 
 exports.handler = async (event) => {
-  // Only allow POST
+  // CORS Headers for all responses
+  const headers = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Content-Type': 'application/json'
+  };
+
+  // Handle Options pre-flight
+  if (event.httpMethod === 'OPTIONS') {
+    return { statusCode: 200, headers, body: '' };
+  }
+
+  // Health Check - GET
+  if (event.httpMethod === 'GET') {
+    return {
+      statusCode: 200,
+      headers,
+      body: JSON.stringify({ status: 'ok', engine: 'Piston', timestamp: Date.now() })
+    };
+  }
+
+  // Only allow POST for execution
   if (event.httpMethod !== 'POST') {
     return {
       statusCode: 405,
+      headers,
       body: JSON.stringify({ error: 'Method Not Allowed' })
     };
   }
@@ -24,12 +47,12 @@ exports.handler = async (event) => {
     });
 
     if (!response.ok) {
-      throw new Error(`Piston API Error: ${response.statusText}`);
+      const errorText = await response.text();
+      throw new Error(`Execution Engine Error (${response.status}): ${errorText || response.statusText}`);
     }
 
     const data = await response.json();
 
-    // Map Piston output back to our frontend's expected format
     const stdout = data.run?.output || '';
     const stderr = data.run?.stderr || '';
     const compileError = data.compile?.stderr || data.compile?.output || '';
@@ -37,23 +60,25 @@ exports.handler = async (event) => {
 
     return {
       statusCode: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*' // Enable CORS for the IDE
-      },
+      headers,
       body: JSON.stringify({
         stdout,
         stderr,
         compilationError: compileError,
         exitCode,
-        time: 0 // We don't track time in the function currently
+        time: 0
       })
     };
 
   } catch (error) {
     return {
       statusCode: 500,
-      body: JSON.stringify({ error: error.message })
+      headers,
+      body: JSON.stringify({ 
+        error: 'Execution Failed', 
+        details: error.message,
+        hint: 'This usually means the execution engine is temporarily overloaded. Please try again in a few seconds.'
+      })
     };
   }
 };
